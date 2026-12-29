@@ -1,0 +1,55 @@
+name: List apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      donor_url:
+        description: "Xiaomi 17T Global ROM direct link"
+        required: true
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y erofs-utils
+          curl -fL -o pd.tar.gz https://github.com/ssut/payload-dumper-go/releases/download/1.3.0/payload-dumper-go_1.3.0_linux_amd64.tar.gz
+          tar -xzf pd.tar.gz payload-dumper-go
+
+      - name: Download ROM
+        env:
+          URL: ${{ inputs.donor_url }}
+        run: |
+          curl -fL --retry 3 -o rom.zip "$URL"
+          unzip -o rom.zip payload.bin
+          rm rom.zip
+          ./payload-dumper-go -p system,system_ext,product,mi_ext -o img payload.bin
+          rm payload.bin
+
+      - name: List apps and sizes
+        run: |
+          mkdir -p reports x
+          for p in system system_ext product mi_ext; do
+            fsck.erofs --extract="x/$p" "img/$p.img"
+            rm "img/$p.img"
+            # one line per APK folder: size in KB, partition, path
+            find "x/$p" -type f -name '*.apk' -printf '%h\n' | sort -u | while read -r d; do
+              printf '%s\t%s\t%s\n' "$(du -sk "$d" | cut -f1)" "$p" "${d#x/$p/}"
+            done >> reports/apps.tsv
+            du -k --max-depth=2 "x/$p" | sort -rn > "reports/folders_$p.txt"
+            find "x/$p" -name build.prop | while read -r f; do
+              n=${f#x/}
+              cp "$f" "reports/${n//\//_}"
+            done
+            rm -rf "x/$p"
+          done
+          sort -rn -o reports/apps.tsv reports/apps.tsv
+
+      - name: Save reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-reports
+          path: reports/
