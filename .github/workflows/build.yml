@@ -179,7 +179,7 @@ jobs:
             args+=(--partition "${p}_b:readonly:$size:${group}_b" --image "${p}_b=out/$p.img")
           done
           # TEST BUILDS ONLY: 4 MB partition that holds the boot log
-          truncate -s 4M out/bootlog.img
+          sudo truncate -s 4M out/bootlog.img
           total=$(( total + 4194304 ))
           args+=(--partition "bootlog_b:none:4194304:${group}_b" --image "bootlog_b=out/bootlog.img")
           echo "Total: $(( total / 1048576 )) MB, limit: $(( max / 1048576 )) MB"
