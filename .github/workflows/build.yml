@@ -115,18 +115,18 @@ jobs:
           rsync -aH work/mi_ext/system_ext/ work/system_ext/
           rm -rf work/mi_ext
 
-          # TEST BUILDS ONLY: boot logger, saves logs to /metadata/bootlog
+          # TEST BUILDS ONLY: boot logger, saves logs to its own small partition in super
           mkdir -p work/system_ext/bin work/system_ext/etc/init
           cat > work/system_ext/bin/bootlogger.sh <<'LOG'
-          d=/metadata/bootlog
-          mkdir -p $d
-          rm -rf $d/prev
-          [ -d $d/now ] && mv $d/now $d/prev
-          mkdir -p $d/now
+          d=/dev/block/mapper/bootlog_b
+          w=0
+          while [ ! -e $d ] && [ $w -lt 30 ]; do sleep 1; w=$((w+1)); done
+          [ -e $d ] || exit 1
+          dd if=/dev/zero of=$d bs=1M count=4 2>/dev/null
           i=0
           while [ $i -lt 100 ]; do
-            dmesg | tail -n 4000 | gzip > $d/tmp && mv $d/tmp $d/now/kernel.gz
-            timeout 3 logcat -b all -d -t 5000 2>/dev/null | gzip > $d/tmp && mv $d/tmp $d/now/logcat.gz
+            dmesg | tail -n 4000 | gzip | dd of=$d bs=1M conv=notrunc 2>/dev/null
+            timeout 3 logcat -b all -d -t 5000 2>/dev/null | gzip | dd of=$d bs=1M seek=2 conv=notrunc 2>/dev/null
             sync
             [ "$(getprop sys.boot_completed)" = 1 ] && break
             i=$((i+1))
@@ -178,6 +178,10 @@ jobs:
             args+=(--partition "${p}_a:readonly:0:${group}_a")
             args+=(--partition "${p}_b:readonly:$size:${group}_b" --image "${p}_b=out/$p.img")
           done
+          # TEST BUILDS ONLY: 4 MB partition that holds the boot log
+          truncate -s 4M out/bootlog.img
+          total=$(( total + 4194304 ))
+          args+=(--partition "bootlog_b:none:4194304:${group}_b" --image "bootlog_b=out/bootlog.img")
           echo "Total: $(( total / 1048576 )) MB, limit: $(( max / 1048576 )) MB"
           if [ "$total" -gt "$max" ]; then
             echo "Too big by $(( (total - max) / 1048576 + 1 )) MB"
