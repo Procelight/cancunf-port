@@ -121,8 +121,8 @@ jobs:
             total=$(( total + (size + 524287) / 524288 * 524288 ))
             sudo truncate -s "$size" out/$p.img
             echo "$p: $(( size / 1048576 )) MB"
-            args+=(--partition "${p}_a:readonly:$size:${group}_a" --image "${p}_a=out/$p.img")
-            args+=(--partition "${p}_b:readonly:0:${group}_b")
+            args+=(--partition "${p}_a:readonly:0:${group}_a")
+            args+=(--partition "${p}_b:readonly:$size:${group}_b" --image "${p}_b=out/$p.img")
           done
           echo "Total: $(( total / 1048576 )) MB, limit: $(( max / 1048576 )) MB"
           if [ "$total" -gt "$max" ]; then
