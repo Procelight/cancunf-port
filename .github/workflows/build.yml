@@ -74,20 +74,25 @@ jobs:
             done || true
           }
 
+          # Give a SELinux label to any copied or new file that has none
+          label() {
+            python3 - "$1" <<'PY'
+          import os, sys
+          for root, dirs, files in os.walk(sys.argv[1]):
+              for p in [root] + [os.path.join(root, n) for n in dirs + files]:
+                  if 'security.selinux' not in os.listxattr(p, follow_symlinks=False):
+                      os.setxattr(p, 'security.selinux', b'u:object_r:system_file:s0\0', follow_symlinks=False)
+          PY
+          }
+
           unpack product
           unpack mi_ext
           remove_from product
           remove_from mi_ext
 
-          # The G54 does not mount mi_ext, so fold its contents into product
+          # The G54 does not mount mi_ext, so fold its contents into the others
           rsync -aH work/mi_ext/product/ work/product/
-          python3 - <<'PY'
-          import os
-          for root, dirs, files in os.walk('work/product'):
-              for p in [root] + [os.path.join(root, n) for n in dirs + files]:
-                  if 'security.selinux' not in os.listxattr(p, follow_symlinks=False):
-                      os.setxattr(p, 'security.selinux', b'u:object_r:system_file:s0\0', follow_symlinks=False)
-          PY
+          label work/product
 
           prop=work/product/etc/build.prop
           sed -i '/^ro\.sf\.lcd_density=/d;/^ro\.adb\.secure=/d;/^persist\.sys\.usb\.config=/d' "$prop"
@@ -99,13 +104,62 @@ jobs:
             echo "ro.adb.secure=0"
             echo "persist.sys.usb.config=adb"
           } >> "$prop"
-          rm -rf work/mi_ext
           repack product
 
           unpack system
+          rsync -aH work/mi_ext/system/ work/system/system/
+          label work/system
           repack system
+
           unpack system_ext
+          rsync -aH work/mi_ext/system_ext/ work/system_ext/
+          rm -rf work/mi_ext
+
+          # TEST BUILDS ONLY: boot logger, saves logs to /metadata/bootlog
+          mkdir -p work/system_ext/bin work/system_ext/etc/init
+          cat > work/system_ext/bin/bootlogger.sh <<'LOG'
+          d=/metadata/bootlog
+          mkdir -p $d
+          rm -rf $d/prev
+          [ -d $d/now ] && mv $d/now $d/prev
+          mkdir -p $d/now
+          i=0
+          while [ $i -lt 100 ]; do
+            dmesg | tail -n 4000 | gzip > $d/tmp && mv $d/tmp $d/now/kernel.gz
+            timeout 3 logcat -b all -d -t 5000 2>/dev/null | gzip > $d/tmp && mv $d/tmp $d/now/logcat.gz
+            sync
+            [ "$(getprop sys.boot_completed)" = 1 ] && break
+            i=$((i+1))
+            sleep 3
+          done
+          LOG
+          chmod 0755 work/system_ext/bin/bootlogger.sh
+
+          cat > work/system_ext/etc/init/bootlogger.rc <<'RC'
+          service bootlogger /system/bin/sh /system_ext/bin/bootlogger.sh
+              user root
+              group root log readproc
+              seclabel u:r:bootlogger:s0
+              disabled
+              oneshot
+
+          on early-init
+              start bootlogger
+          RC
+
+          cat >> work/system_ext/etc/selinux/system_ext_sepolicy.cil <<'CIL'
+          (type bootlogger)
+          (roletype r bootlogger)
+          (typeattributeset domain (bootlogger))
+          (typeattributeset coredomain (bootlogger))
+          (typepermissive bootlogger)
+          (allow init bootlogger (process (transition)))
+          (allow init bootlogger (process2 (nosuid_transition)))
+          (allow init shell_exec (file (read open getattr execute map)))
+          CIL
+          label work/system_ext
           repack system_ext
+
           mv base/vendor.img base/vendor_dlkm.img out/
           PACK
           sudo bash pack.sh
