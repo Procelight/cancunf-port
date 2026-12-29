@@ -1,0 +1,58 @@
+name: Inspect ROMs
+
+on:
+  workflow_dispatch:
+    inputs:
+      donor_url:
+        description: "Direct download link of the Xiaomi 17T recovery ROM"
+        required: true
+      base_url:
+        description: "Direct download link of the Infinity X ROM"
+        required: true
+        default: "https://mirror.tejas101k.workers.dev/0:/Project_Infinity-X-4.2-cancunf-23.11.2026-GAPPS-OFFICIAL.zip"
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [donor-17t, base-infinityx]
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h .
+
+      - name: Install extractor
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y liblzma-dev
+          go install github.com/ssut/payload-dumper-go@c3a50ba8d784764c06143c1f82971cd81a77f9d6
+
+      - name: Download ROM
+        env:
+          URL: ${{ matrix.name == 'donor-17t' && inputs.donor_url || inputs.base_url }}
+        run: |
+          curl -fL --retry 3 -o rom.zip "$URL"
+          ls -l rom.zip
+          md5sum rom.zip
+
+      - name: List contents
+        run: |
+          mkdir report
+          md5sum rom.zip > report/md5.txt
+          unzip -l rom.zip | tee report/zip.txt
+          if grep -qw payload.bin report/zip.txt; then
+            unzip -o rom.zip payload.bin
+            rm rom.zip
+            "$(go env GOPATH)/bin/payload-dumper-go" -l payload.bin | tee report/partitions.txt
+          fi
+
+      - name: Save report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-report
+          path: report/
+          
